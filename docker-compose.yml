@@ -1,0 +1,90 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: standup
+      POSTGRES_PASSWORD: standup
+      POSTGRES_DB: standup
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U standup -d standup"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+asyncpg://standup:standup@postgres:5432/standup
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: change-me-in-production-use-long-random-secret-key-32chars-min
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+      SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-}
+      CORS_ORIGINS: '["http://localhost:8501","http://127.0.0.1:8501","http://streamlit:8501"]'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+  worker:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+asyncpg://standup:standup@postgres:5432/standup
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: change-me-in-production-use-long-random-secret-key-32chars-min
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    entrypoint: ["celery", "-A", "app.workers.celery_app", "worker", "-l", "INFO"]
+
+  beat:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+asyncpg://standup:standup@postgres:5432/standup
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: change-me-in-production-use-long-random-secret-key-32chars-min
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    entrypoint: ["celery", "-A", "app.workers.celery_app", "beat", "-l", "INFO"]
+
+  streamlit:
+    build: .
+    environment:
+      STANDUP_API_URL: http://api:8000
+    depends_on:
+      - api
+    ports:
+      - "8501:8501"
+    entrypoint: ["streamlit", "run", "streamlit_app/main.py", "--server.port", "8501", "--server.address", "0.0.0.0"]
+
+volumes:
+  pgdata:
