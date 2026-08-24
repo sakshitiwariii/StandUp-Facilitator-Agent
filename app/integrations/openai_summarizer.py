@@ -17,12 +17,18 @@ def _load_system_prompt() -> str:
 
 
 def _parse_gemini_response(data: dict[str, Any]) -> str:
+    """
+    Parse a Gemini REST API response (generateContent endpoint).
+    Response structure:
+      { "candidates": [{ "content": { "parts": [{ "text": "..." }] } }] }
+    """
     candidates = data.get("candidates") or []
     if not candidates:
         raise RuntimeError("Gemini did not return any candidates")
     first = candidates[0]
-    content = first.get("content") or []
-    text_parts = [item.get("text", "") for item in content if item.get("type") == "text"]
+    content = first.get("content") or {}
+    parts = content.get("parts") or []
+    text_parts = [item.get("text", "") for item in parts if item.get("text")]
     result = "".join(text_parts).strip()
     if not result:
         raise RuntimeError("Gemini response did not contain text output")
@@ -37,13 +43,29 @@ def summarize_standup(activities_text: str) -> dict[str, Any]:
         if not settings.gemini_api_key:
             raise RuntimeError("GEMINI_API_KEY is not configured")
 
-        url = f"https://gemini.googleapis.com/v1/models/{settings.gemini_model}:generateMessage"
+        # Correct Gemini REST API endpoint (generateContent)
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{settings.gemini_model}:generateContent"
+        )
+        # Correct Gemini request payload format
         payload = {
-            "messages": [
-                {"role": "system", "content": [{"type": "text", "text": system_prompt}]},
-                {"role": "user", "content": [{"type": "text", "text": f"Activity items:\n{activities_text}"}]},
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {
+                            "text": (
+                                f"{system_prompt}\n\nActivity items:\n{activities_text}"
+                            )
+                        }
+                    ],
+                }
             ],
-            "temperature": 0.2,
+            "generationConfig": {
+                "temperature": 0.2,
+                "responseMimeType": "application/json",
+            },
         }
         params = {"key": settings.gemini_api_key}
         with httpx.Client(timeout=60.0) as client:
@@ -54,6 +76,7 @@ def summarize_standup(activities_text: str) -> dict[str, Any]:
         log.info("gemini_standup_generated", extra={"model": settings.gemini_model})
         return json.loads(raw_text)
 
+    # --- OpenAI path ---
     if not settings.openai_api_key:
         raise RuntimeError("OPENAI_API_KEY is not configured")
 

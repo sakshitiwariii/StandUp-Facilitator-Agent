@@ -1,49 +1,73 @@
 name: Standup Facilitator
 
 on:
+  # Run manually from the GitHub Actions tab
   workflow_dispatch:
+  # Or on a schedule — every weekday at 07:00 UTC
+  # (Celery beat already does this automatically when the stack is running;
+  #  this workflow is a fallback for CI/CD or one-off runs)
+  schedule:
+    - cron: "0 7 * * 1-5"
 
 jobs:
-  run-standup:
+  trigger-standup:
     runs-on: ubuntu-latest
-    name: Generate and Distribute Standup Reports
+    name: Trigger Standup Generation via API
 
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v2
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-    - name: Set up Python environment
-      uses: actions/setup-python@v2
-      with:
-        python-version: '3.x'
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements.txt
-        # Dashboard dependencies
-        pip install streamlit pandas plotly
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
 
-    - name: Run Standup Facilitator
-      run: |
-        python -m agent.standup_agent
-      env:
-        G_TOKEN: ${{ secrets.G_TOKEN }}
-        SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
-        NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
-        GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-        DATABASE_ID: ${{ secrets.DATABASE_ID }}
-        TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
-        TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
-        OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        # Dashboard configuration
-        DASHBOARD_DATA_PATH: ${{ vars.DASHBOARD_DATA_PATH || './dashboard_data' }}
-        DASHBOARD_ENV: ${{ vars.DASHBOARD_ENV || 'production' }}
+      - name: Health check API
+        run: |
+          curl --fail "${{ secrets.STANDUP_API_URL }}/api/v1/health" \
+            --max-time 10 \
+            --retry 3 \
+            --retry-delay 5
+        env:
+          # Set STANDUP_API_URL in your repo secrets, e.g. https://your-deployed-api.com
+          STANDUP_API_URL: ${{ secrets.STANDUP_API_URL || 'http://localhost:8000' }}
 
-    - name: Update Dashboard Data
-      run: |
-        python -m dashboard.update_data
-      env:
-        G_TOKEN: ${{ secrets.G_TOKEN }}
-        NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
-        DATABASE_ID: ${{ secrets.DATABASE_ID }}
+      - name: Login and trigger standup generation
+        run: |
+          python - <<'EOF'
+          import httpx, os, sys
+
+          base = os.environ["STANDUP_API_URL"].rstrip("/")
+          api  = f"{base}/api/v1"
+
+          # 1. Login
+          r = httpx.post(f"{api}/auth/login", json={
+              "email":    os.environ["STANDUP_ADMIN_EMAIL"],
+              "password": os.environ["STANDUP_ADMIN_PASSWORD"],
+          }, timeout=30)
+          r.raise_for_status()
+          token = r.json()["access_token"]
+          headers = {"Authorization": f"Bearer {token}"}
+
+          # 2. List teams and trigger sync for each
+          teams = httpx.get(f"{api}/teams", headers=headers, timeout=30).json()
+          print(f"Found {len(teams)} team(s)")
+
+          for team in teams:
+              tid = team["id"]
+              # Queue activity ingestion
+              sync = httpx.post(f"{api}/teams/{tid}/sync", headers=headers, timeout=30)
+              print(f"Team {tid} sync queued: {sync.status_code}")
+
+          print("Done — Celery workers will process ingestion and generate standups.")
+          EOF
+        env:
+          STANDUP_API_URL: ${{ secrets.STANDUP_API_URL || 'http://localhost:8000' }}
+          STANDUP_ADMIN_EMAIL: ${{ secrets.STANDUP_ADMIN_EMAIL }}
+          STANDUP_ADMIN_PASSWORD: ${{ secrets.STANDUP_ADMIN_PASSWORD }}

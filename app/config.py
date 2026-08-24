@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4o-mini"
 
     gemini_api_key: str | None = None
-    gemini_model: str = "gemini-1.5-mini"
+    gemini_model: str = "gemini-1.5-flash"
 
     whatsapp_phone_number_id: str | None = None
     whatsapp_access_token: str | None = None

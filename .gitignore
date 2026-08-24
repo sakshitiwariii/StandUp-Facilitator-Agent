@@ -6,7 +6,11 @@ __pycache__/
 .ruff_cache/
 .venv/
 venv/
+
+# Environment & secrets
 .env
+
+# SQLite
 *.sqlite3
 
 # IDE
