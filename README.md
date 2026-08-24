@@ -173,6 +173,3 @@ Prompt template: `app/prompts/standup_summary.txt`.
 - Webhook endpoints verify HMAC signatures when secrets are configured.
 - Registering the `admin` role via public API is disabled; create admins directly in the database if needed.
 
-## License
-
-Proprietary / internal MVP — adjust as appropriate.
